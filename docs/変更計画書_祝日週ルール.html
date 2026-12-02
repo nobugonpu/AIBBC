@@ -56,9 +56,21 @@
 
   <h2><span class="n">1</span>目的・変更要件</h2>
   <ul>
-    <li><strong>背景：</strong>2027年度より、<strong>プルヴィクト製剤は月曜日が祝日でも火曜日の納入が可能</strong>になった。</li>
+    <li><strong>背景：</strong>2027年1月より、<strong>プルヴィクト製剤は月曜日が祝日でも火曜日の納入が可能</strong>になった。</li>
     <li><strong>要件：</strong>これまで「月曜日が祝日の週は火曜日の治療日を<strong>クローズ</strong>」としていたが、プルヴィクトについて<strong>オープン（治療可能）</strong>に変更する。</li>
+    <li><strong>追加要件（看護体制）：</strong>プルヴィクト<strong>初回（第1サイクル）</strong>は、月曜が祝日の場合、特別措置病室の看護師が手薄になるため<strong>オープンにしない（クローズのまま）</strong>。<strong>第2サイクル以降はオープン</strong>とする。</li>
   </ul>
+
+  <div class="note ok">
+    <div class="lbl">確定した最終ルール（プルヴィクト／2027年1月1日以降）</div>
+    <ul style="margin:4px 0">
+      <li><strong>治療日(火)または退院日(水)が祝日 → クローズ</strong>（退院日＝退出基準測定ができないため）。</li>
+      <li><strong>月曜だけが祝日</strong> → <strong>第2サイクル以降はオープン</strong>（月曜入院・火曜治療・水曜退院）／<strong>初回（第1サイクル）はクローズ</strong>。</li>
+      <li><strong>入院日</strong>：オープン時は<strong>月曜（祝日）に入院</strong>（2日入院を維持）。</li>
+      <li><strong>ルタテラ（常時）・プルヴィクト2026年12月以前</strong>：<strong>現行のまま</strong>（月曜祝日もクローズ）。</li>
+      <li><strong>既存の登録済みサイクル・data.db は変更しない</strong>（新ルールは新規登録・カレンダー表示・手動編集の検証から適用）。</li>
+    </ul>
+  </div>
 
   <h2><span class="n">2</span>現状分析（該当コンポーネント）</h2>
   <p>治療日の可否は、中心関数 <code>canDeliverTreatment(date, 薬剤)</code>（<code>utils/dateHelpers.ts</code>）が判定しています。祝日に関わる判定は<strong>2つのルールが同時に</strong>火曜日を閉じています。</p>
@@ -83,7 +95,7 @@
   </div>
   <ol>
     <li><span class="q">対象薬剤：</span>今回は<strong>プルヴィクトのみ</strong>の変更でよいか。ルタテラ（火・木納入）は従来どおり「月祝週クローズ」のままでよいか。</li>
-    <li><span class="q">施行日：</span><strong>2027年度（2027/4/1以降）の治療日</strong>に適用、それ以前は従来ルール、でよいか。</li>
+    <li><span class="q">施行日：</span><strong>2027年1月（2027/1/1以降）の治療日</strong>に適用、それ以前は従来ルール、でよいか。</li>
     <li><span class="q">適用範囲：</span>今回開けるのは<strong>「月曜が祝日」のときの火曜のみ</strong>か。火曜や水曜が祝日のケースは<strong>従来どおりクローズ</strong>のままでよいか（＝週除外ルールは残し、月曜祝日の例外だけ外す）。</li>
     <li><span class="q">入院日の扱い：</span>月曜が祝日で火曜に治療する場合、プルヴィクトの入院日（＝投与前日）は、現行ロジックでは<strong>前営業日＝金曜</strong>になります。<strong>金曜入院のままでよいか</strong>、それとも<strong>月曜（祝日）に入院</strong>する運用に変えるか。（入院日計算 <code>getLuPsmaAdmissionDate</code> の見直し要否に直結）</li>
     <li><span class="q">既存データ：</span>既に登録済みのサイクルは<strong>自動で再計算しない</strong>（＝予定日は変えない）。新ルールは<strong>新規登録・カレンダー表示・手動編集の検証</strong>から適用、でよいか。</li>
@@ -95,13 +107,13 @@
     <thead><tr><th>コンポーネント</th><th>役割</th><th>変更</th></tr></thead>
     <tbody>
       <tr><td><code>utils/dateHelpers.ts</code></td><td>曜日・営業日・入退院日などの<strong>純粋な日付計算</strong></td><td>業務ルール判定を分離（下記へ移管）</td></tr>
-      <tr><td><strong>新規</strong> <code>utils/treatmentRules.ts</code></td><td><strong>治療可否の業務ルール</strong>を集約（薬剤別・施行日別）</td><td>新設：<br>・<code>isDeliveryDay(date, drug)</code><br>・<code>isHolidayWeekClosed(date, drug)</code>（2027年度以降プルヴィクトは月曜祝日を除外から外す）<br>・<code>canTreat(date, drug)</code>（統合判定）<br>・施行日 <code>POLICY_START</code>（例：2027-04-01）を定数化</td></tr>
-      <tr><td><code>canDeliverTreatment</code></td><td>既存の呼び出し名を維持</td><td><strong>薄いラッパ</strong>に変更し、新モジュールへ委譲（呼び出し側の変更を最小化）</td></tr>
+      <tr><td><strong>新規</strong> <code>utils/treatmentRules.ts</code></td><td><strong>治療可否の業務ルール</strong>を集約（薬剤別・施行日別・<strong>サイクル別</strong>）</td><td>新設：<br>・<code>isDeliveryDay(date, drug)</code><br>・<code>isHolidayWeekClosed(date, drug, cycleNumber)</code>（2027年1月以降プルヴィクトは、火曜/水曜祝日はクローズ・月曜祝日は<strong>第2サイクル以降のみ</strong>オープン）<br>・<code>canTreat(date, drug, cycleNumber)</code>（統合判定）<br>・<code>admissionDate(date, drug, cycleNumber)</code>（オープン時は月曜入院）<br>・施行日 <code>POLICY_START</code>（2027-01-01）を定数化</td></tr>
+      <tr><td><code>canDeliverTreatment</code></td><td>既存の呼び出し名を維持</td><td><strong>薄いラッパ</strong>に変更し、新モジュールへ委譲。<strong>サイクル番号を受け取る引数を追加</strong>（スケジューリングはループの <code>i+1</code>、手動編集は <code>cycle_number</code> から渡す）</td></tr>
       <tr><td>各画面（カレンダー／スケジューリング／検証／稼働）</td><td>可否の参照</td><td>すべて<strong>新モジュール経由に統一</strong>（判定ロジックの二重化を解消）</td></tr>
     </tbody>
   </table></div>
   <div class="note tip">
-    この分離により、「月曜祝日→火曜オープン（プルヴィクト・2027年度〜）」の変更は<strong>1モジュール内の数行</strong>で完結し、将来のルール変更（薬剤追加・施行日変更）も同じ場所で安全に行えます。
+    この分離により、「月曜祝日→火曜オープン（プルヴィクト・2027年1月〜）」の変更は<strong>1モジュール内の数行</strong>で完結し、将来のルール変更（薬剤追加・施行日変更）も同じ場所で安全に行えます。
   </div>
 
   <h2><span class="n">5</span>影響範囲とデータ保全</h2>
@@ -110,16 +122,21 @@
     <li><strong>変わらないもの：</strong><strong>既存の患者・サイクル・data.db は一切変更しません。</strong>登録済みの予定日は自動で動きません（必要時のみ手動で調整）。</li>
     <li>データベースの<strong>構造変更なし</strong>（スキーマ改訂なし）＝移行・初期化は発生しません。</li>
   </ul>
+  <div class="note warn">
+    <div class="lbl">カレンダー表示の扱い（要決定）</div>
+    カレンダーの「対象外週」表示は<strong>患者・サイクルに依らない一般表示</strong>です。月曜祝日の週は「初回は不可／2回目以降は可」と条件が分かれるため、表示方法を決める必要があります（既定案：<strong>オープン表示＋凡例に「※初回患者は不可」と注記</strong>）。
+  </div>
 
   <h2><span class="n">6</span>テスト計画（検証ケース）</h2>
   <div class="twrap"><table>
     <thead><tr><th>ケース</th><th>条件</th><th>期待結果</th></tr></thead>
     <tbody>
-      <tr><td>A（従来維持）</td><td>2027/3以前・月曜祝日週の火曜・プルヴィクト</td><td>クローズ（従来どおり）</td></tr>
-      <tr><td>B（本変更）</td><td>2027/4以降・月曜祝日週の火曜・プルヴィクト</td><td><strong>オープン</strong>（新ルール）</td></tr>
-      <tr><td>C</td><td>2027/4以降・月曜祝日週の火曜・ルタテラ</td><td>確認事項①による（既定：クローズ維持）</td></tr>
-      <tr><td>D</td><td>火曜または水曜が祝日の週</td><td>従来どおりクローズ（確認事項③）</td></tr>
-      <tr><td>E（入院日）</td><td>B成立時のプルヴィクト入院日</td><td>確認事項④の決定どおり</td></tr>
+      <tr><td>A（従来維持）</td><td>2026/12以前・月曜祝日週の火曜・プルヴィクト</td><td>クローズ（従来どおり）</td></tr>
+      <tr><td>B（本変更）</td><td>2027/1以降・月曜祝日週の火曜・プルヴィクト・<strong>第2サイクル以降</strong></td><td><strong>オープン</strong>（月曜入院）</td></tr>
+      <tr><td>B'（初回）</td><td>2027/1以降・月曜祝日週の火曜・プルヴィクト・<strong>初回（第1サイクル）</strong></td><td><strong>クローズ</strong>（看護体制のため）</td></tr>
+      <tr><td>C</td><td>2027/1以降・月曜祝日週の火曜・ルタテラ</td><td>クローズ（現行のまま）</td></tr>
+      <tr><td>D</td><td>火曜または水曜が祝日の週（プルヴィクト）</td><td>クローズ（退出基準測定不可／治療日休）</td></tr>
+      <tr><td>E（入院日）</td><td>B成立時のプルヴィクト入院日</td><td>月曜（祝日）に入院・2日入院</td></tr>
       <tr><td>F（データ保全）</td><td>既存の登録済みサイクル</td><td>予定日が変化しない</td></tr>
     </tbody>
   </table></div>
@@ -137,7 +154,7 @@
   <div class="twrap"><table>
     <thead><tr><th>リスク</th><th>対策</th></tr></thead>
     <tbody>
-      <tr><td>施行日の境界（2027/3末〜4頭）で判定がずれる</td><td>施行日を定数化し、境界ケースをテスト</td></tr>
+      <tr><td>施行日の境界（2026/12末〜2027/1頭）で判定がずれる</td><td>施行日を定数化し、境界ケースをテスト</td></tr>
       <tr><td>入院日運用の相違（金曜入院 vs 月曜祝日入院）</td><td>確認事項④で先に確定してから実装</td></tr>
       <tr><td>既存の登録済み予定の見え方が変わる</td><td>既存サイクルは再計算しない。必要時のみ手動調整</td></tr>
       <tr><td>データ破損</td><td>実装・試用の前に data.db をバックアップ</td></tr>
