@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { isHoliday as checkIsHoliday } from '../../utils/holidays';
-import { isWeekExcludedByHoliday } from '../../utils/dateHelpers';
+import { isWeekExcludedForDisplay } from '../../utils/treatmentRules';
 import type { OccupiedSlot } from '../../shared/contracts/patient';
 
 interface OccupancyCalendarProps {
@@ -80,8 +80,9 @@ export function OccupancyCalendar({ currentMonth, onPreviousMonth, onNextMonth, 
           const isToday = day.toDateString() === new Date().toDateString();
           const isWeekendDay = day.getDay() === 0 || day.getDay() === 6;
           const isHolidayDay = checkIsHoliday(day);
-          // 月・火・水が祝日の週は治療対象外（平日のみ視覚的に示す）
-          const isExcludedWeekday = !isWeekendDay && !isHolidayDay && isWeekExcludedByHoliday(day);
+          // 治療対象外週は平日のみ視覚的に示す。2027年1月以降は「月曜のみ祝日」の週は
+          // プルヴィクトが火曜オープン（初回を除く）となるため対象外表示にしない。
+          const isExcludedWeekday = !isWeekendDay && !isHolidayDay && isWeekExcludedForDisplay(day);
 
           return (
             <div
@@ -195,8 +196,12 @@ export function OccupancyCalendar({ currentMonth, onPreviousMonth, onNextMonth, 
                 className="w-4 h-4 rounded border border-gray-300"
                 style={{ background: 'repeating-linear-gradient(45deg, #f9fafb, #f9fafb 3px, #f3f4f6 3px, #f3f4f6 6px)' }}
               ></div>
-              <span>治療対象外週（月・火・水が祝日）</span>
+              <span>治療対象外週（火または水が祝日。2026年12月以前は月・火・水いずれか）</span>
             </div>
+          </div>
+          <div className="text-xs text-gray-500 ml-4 mt-2 leading-relaxed">
+            ※2027年1月以降、月曜のみが祝日の週は、プルヴィクトの火曜治療が可能です
+            （月曜入院・火曜治療・水曜退院）。ただし<strong>初回（第1サイクル）は不可</strong>です。
           </div>
         </div>
       </div>

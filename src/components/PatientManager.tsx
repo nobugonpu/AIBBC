@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Calendar, User, AlertCircle, CheckCircle, Printer, ArrowRight } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
-import { canDeliverTreatment, getLutetiumAdmissionDate, getLutetiumDischargeDate, getLuPsmaAdmissionDate, getLuPsmaDischargeDate, formatDateToLocalString, areAllDatesBusinessDays, isOrderable } from '../utils/dateHelpers';
+import { canDeliverTreatment, getLutetiumDischargeDate, getLuPsmaDischargeDate, formatDateToLocalString, isOrderable } from '../utils/dateHelpers';
+import { canTreat, admissionDateFor, areStayDatesValid } from '../utils/treatmentRules';
 import { PatientForm } from './patient/PatientForm';
 import { OccupancyStats } from './patient/OccupancyStats';
 import { PatientList } from './patient/PatientList';
@@ -121,7 +122,7 @@ function PatientManager() {
     let idealDate = new Date(startDate);
 
     for (let i = 0; i < cyclesPlanned; i++) {
-      const placed = freeSlotWithin(treatmentType, idealDate, undefined, 365);
+      const placed = freeSlotWithin(treatmentType, idealDate, undefined, 365, i + 1);
       if (!placed) break;
 
       scheduledCycles.push({
@@ -186,10 +187,12 @@ function PatientManager() {
     return d;
   };
 
-  const stayDatesFor = (treatmentType: 'lu-psma' | 'lutetium', treat: Date): Slot => {
-    const admit = treatmentType === 'lutetium'
-      ? getLutetiumAdmissionDate(treat)
-      : getLuPsmaAdmissionDate(treat);
+  const stayDatesFor = (
+    treatmentType: 'lu-psma' | 'lutetium',
+    treat: Date,
+    cycleNumber?: number,
+  ): Slot => {
+    const admit = admissionDateFor(treat, treatmentType, cycleNumber);
     const discharge = treatmentType === 'lutetium'
       ? getLutetiumDischargeDate(treat)
       : getLuPsmaDischargeDate(treat);
@@ -215,6 +218,7 @@ function PatientManager() {
     fromDate: Date,
     excludeCycleId?: string,
     maxDays: number = MAX_SHIFT_DAYS,
+    cycleNumber?: number,
   ): Slot | null => {
     const start = clampToEarliest(fromDate);
     const limit = new Date(start);
@@ -222,10 +226,10 @@ function PatientManager() {
 
     const d = new Date(start);
     while (d <= limit) {
-      if (canDeliverTreatment(d, treatmentType) && isOrderable(d) && !hasLu177TreatmentInWeek(d, excludeCycleId)) {
-        const s = stayDatesFor(treatmentType, d);
+      if (canTreat(d, treatmentType, cycleNumber) && isOrderable(d) && !hasLu177TreatmentInWeek(d, excludeCycleId)) {
+        const s = stayDatesFor(treatmentType, d, cycleNumber);
         if (
-          areAllDatesBusinessDays(s.admit, s.treat, s.discharge) &&
+          areStayDatesValid(s.admit, s.treat, s.discharge, treatmentType, cycleNumber) &&
           checkAvailability(formatDateToLocalString(s.admit), formatDateToLocalString(s.discharge), excludeCycleId)
         ) {
           return s;
@@ -244,8 +248,9 @@ function PatientManager() {
     treatmentType: 'lu-psma' | 'lutetium',
     idealDate: Date,
     excludeCycleId?: string,
+    cycleNumber?: number,
   ): Slot | null => {
-    return freeSlotWithin(treatmentType, idealDate, excludeCycleId);
+    return freeSlotWithin(treatmentType, idealDate, excludeCycleId, MAX_SHIFT_DAYS, cycleNumber);
   };
 
   // Explains why the ideal (requested) treatment date could not be used — used
@@ -254,19 +259,20 @@ function PatientManager() {
     idealDate: Date,
     treatmentType: 'lu-psma' | 'lutetium',
     excludeCycleId?: string,
+    cycleNumber?: number,
   ): string[] => {
     const reasons: string[] = [];
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const d = new Date(idealDate); d.setHours(0, 0, 0, 0);
     if (d < today) reasons.push('本来の日が過去のため');
     if (!isOrderable(idealDate)) reasons.push('発注締切（治療日の2週間前の月曜17時）を過ぎているため');
-    if (!canDeliverTreatment(idealDate, treatmentType)) {
+    if (!canTreat(idealDate, treatmentType, cycleNumber)) {
       reasons.push('本来の日が休診日・祝日・非入荷日・治療対象外週にあたるため');
     } else {
       if (hasLu177TreatmentInWeek(idealDate, excludeCycleId)) {
         reasons.push('同じ週に既に別のLu-177治療があるため（週1件まで）');
       }
-      const s = stayDatesFor(treatmentType, idealDate);
+      const s = stayDatesFor(treatmentType, idealDate, cycleNumber);
       if (!checkAvailability(formatDateToLocalString(s.admit), formatDateToLocalString(s.discharge), excludeCycleId)) {
         reasons.push('他の患者と入院期間が重複するため');
       }
@@ -352,7 +358,7 @@ function PatientManager() {
 
       // Explain to the user why the first treatment date differs from the one they entered.
       if (adjusted) {
-        const reasons = explainWhyNotIdeal(new Date(startDate), newPatient.treatmentType);
+        const reasons = explainWhyNotIdeal(new Date(startDate), newPatient.treatmentType, undefined, 1);
         const reasonText = reasons.length ? reasons.join('\n・') : '空き状況・治療日ルールにより調整されました';
         setInfoPopup({
           title: '治療日を調整しました',
@@ -412,7 +418,7 @@ function PatientManager() {
       const ideal = new Date(prevDate);
       ideal.setDate(ideal.getDate() + info.intervalDays);
 
-      const placed = freeSlotWithin(treatmentType, ideal, cycle.id, 365);
+      const placed = freeSlotWithin(treatmentType, ideal, cycle.id, 365, cycle.cycle_number);
       if (!placed) break;
 
       await invoke<Cycle>('update_cycle', {
@@ -450,7 +456,7 @@ function PatientManager() {
         const patientType = patients.find(p => p.id === original?.patient_id)?.treatment_type;
         // A changed treatment date must be a valid delivery day (曜日・祝日・
         // 非入荷日・治療対象外週のルールを満たすこと).
-        if (dateChanged && patientType && !canDeliverTreatment(new Date(update.scheduledDate), patientType)) {
+        if (dateChanged && patientType && !canTreat(new Date(update.scheduledDate), patientType, original?.cycle_number)) {
           reject('その日は治療日にできません（曜日・祝日・非入荷日・治療対象外週のため）。別の日を選んでください。');
         }
         // Never overlap another patient's stay (existing bookings never move).
@@ -511,14 +517,14 @@ function PatientManager() {
     const forward = days >= 0;
 
     const showBlocked = (lead: string) => {
-      const reasons = explainWhyNotIdeal(ideal, treatmentType, cycleId);
+      const reasons = explainWhyNotIdeal(ideal, treatmentType, cycleId, cycle.cycle_number);
       const reasonText = reasons.length ? reasons.join('\n・') : '空き状況・治療日ルールによる';
       const text = `${lead}\n\n理由：\n・${reasonText}`;
       setInfoPopup({ title: forward ? '延期できませんでした' : '前倒しできませんでした', text });
       setMessage({ type: 'error', text: lead });
     };
 
-    const placed = placeCycle(treatmentType, ideal, cycleId);
+    const placed = placeCycle(treatmentType, ideal, cycleId, cycle.cycle_number);
     if (!placed) {
       showBlocked(`${forward ? '延期' : '前倒し'}先に空いている治療日がありません（2週間以内）。`);
       return;
@@ -562,7 +568,7 @@ function PatientManager() {
 
     // If the landed date differs from the requested +N date, explain why.
     if (formatDateToLocalString(placed.treat) !== formatDateToLocalString(ideal)) {
-      const reasons = explainWhyNotIdeal(ideal, treatmentType, cycleId);
+      const reasons = explainWhyNotIdeal(ideal, treatmentType, cycleId, cycle.cycle_number);
       const reasonText = reasons.length ? reasons.join('\n・') : '空き状況・治療日ルールにより調整されました';
       setInfoPopup({
         title: '治療日を調整しました',
