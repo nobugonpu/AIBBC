@@ -1,6 +1,6 @@
 [package]
 name = "aibbc"
-version = "0.1.0"
+version = "0.2.0"
 description = "RI Treatment Scheduling Desktop App"
 authors = []
 license = ""
